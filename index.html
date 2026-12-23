@@ -13,13 +13,14 @@ button{border:0;border-radius:12px;padding:13px 18px;font-weight:800;font-size:1
 #enter{width:100%;margin-top:12px}#status{font-size:13px;color:#cbd5e1;margin-top:12px;line-height:1.4}
 </style>
 </head><body>
-<div id="hud"><b>COURTWORK XR</b><div id="score">SCORE 0</div><small>VR: Use controller trigger to grab the ball; release to shoot. The AI defender tracks you and contests shots.<br>Desktop preview: click to pick up, click again to shoot.</small></div>
+<div id="hud"><b>COURTWORK XR</b><div id="score">SCORE 0</div><small>VR: Left stick move, right stick turn. Hold GRIP to grab; release GRIP to throw. AI defender guards you.<br>Desktop preview: click to pick up, click again to shoot.</small></div>
 <div id="start"><div id="panel"><h1>COURTWORK XR</h1><p>Basketball in WebXR. Enter the court, grab the ball and shoot. A defensive AI player will track your position and contest shots.</p><button id="enter">ENTER COURT</button><div id="status">Open this HTTPS page in Meta Quest Browser. Use the VR button to enter immersive mode.</div></div></div>
 <script type="module">
 import * as THREE from 'https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js';
 import { VRButton } from 'https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/webxr/VRButton.js';
 const scene=new THREE.Scene();scene.background=new THREE.Color(0x8db6d8);scene.fog=new THREE.Fog(0x8db6d8,24,70);
 const camera=new THREE.PerspectiveCamera(70,innerWidth/innerHeight,.05,100);camera.position.set(0,1.65,5.8);
+const playerRig=new THREE.Group();scene.add(playerRig);playerRig.add(camera);
 const renderer=new THREE.WebGLRenderer({antialias:true});renderer.setPixelRatio(Math.min(devicePixelRatio,1.5));renderer.setSize(innerWidth,innerHeight);renderer.xr.enabled=true;renderer.shadowMap.enabled=true;renderer.shadowMap.type=THREE.PCFSoftShadowMap;document.body.appendChild(renderer.domElement);
 scene.add(new THREE.HemisphereLight(0xffffff,0x526070,2));const sun=new THREE.DirectionalLight(0xffffff,2);sun.position.set(-5,10,7);sun.castShadow=true;sun.shadow.mapSize.set(1024,1024);scene.add(sun);
 const M=(c,r=.8,m=0)=>new THREE.MeshStandardMaterial({color:c,roughness:r,metalness:m});
@@ -36,9 +37,15 @@ let rim=new THREE.Mesh(new THREE.TorusGeometry(.235,.025,12,48),orange);rim.rota
 let net=new THREE.Group();for(let i=0;i<12;i++){let a=i*Math.PI*2/12;net.add(new THREE.Line(new THREE.BufferGeometry().setFromPoints([new THREE.Vector3(Math.cos(a)*.23,hoopY-.02,hoopZ+Math.sin(a)*.23),new THREE.Vector3(Math.cos(a)*.13,hoopY-.55,hoopZ+Math.sin(a)*.13)]),new THREE.LineBasicMaterial({color:0xffffff})))}scene.add(net);
 function makeBall(pos){let g=new THREE.Group();let s=new THREE.Mesh(new THREE.SphereGeometry(.12,24,20),orange);s.castShadow=true;g.add(s);for(let k=0;k<3;k++){let t=new THREE.Mesh(new THREE.TorusGeometry(.121,.003,6,40),dark);t.rotation.set(k===0?0:Math.PI/2,k===1?0:Math.PI/2,k===2?0:Math.PI/2);g.add(t)}g.position.copy(pos);g.userData={v:new THREE.Vector3(),held:false,scored:false,prev:pos.clone()};scene.add(g);return g}
 let balls=[],ball=makeBall(new THREE.Vector3(0,1.35,2.8));balls.push(ball);let score=0;const scoreEl=document.querySelector('#score');function setScore(n){score=n;scoreEl.textContent='SCORE '+score}
-const controllers=[];for(let i=0;i<2;i++){let c=renderer.xr.getController(i);scene.add(c);c.userData.grab=null;c.addEventListener('selectstart',()=>grab(c));c.addEventListener('selectend',()=>release(c));controllers.push(c)}
-function grab(c){let best=null,d0=.48;for(let b of balls){let d=b.position.distanceTo(c.position);if(!b.userData.held&&d<d0){best=b;d0=d}}if(best){best.userData.held=true;best.userData.v.set(0,0,0);c.userData.grab=best}}
-function release(c){let b=c.userData.grab;if(!b)return;b.userData.held=false;let dir=new THREE.Vector3(0,0,-1).applyQuaternion(c.quaternion);b.userData.v.copy(dir.multiplyScalar(7.8));b.userData.v.y+=1.3;c.userData.grab=null}
+const controllers=[];for(let i=0;i<2;i++){let c=renderer.xr.getController(i);playerRig.add(c);c.userData.grab=null;c.userData.inputSource=null;
+ c.addEventListener('connected',e=>{c.userData.inputSource=e.data});
+ c.addEventListener('disconnected',()=>{c.userData.inputSource=null;if(c.userData.grab)release(c)});
+ // Quest controller GRIP button: squeeze events, not trigger/select events.
+ c.addEventListener('squeezestart',()=>grab(c));c.addEventListener('squeezeend',()=>release(c));
+ controllers.push(c)}
+function grab(c){if(c.userData.grab)return;let hand=new THREE.Vector3();c.getWorldPosition(hand);let best=null,d0=.65;for(let b of balls){let d=b.position.distanceTo(hand);if(!b.userData.held&&d<d0){best=b;d0=d}}if(best){best.userData.held=true;best.userData.v.set(0,0,0);c.userData.grab=best}}
+function release(c){let b=c.userData.grab;if(!b)return;b.userData.held=false;let q=new THREE.Quaternion();c.getWorldQuaternion(q);let dir=new THREE.Vector3(0,0,-1).applyQuaternion(q);b.userData.v.copy(dir.multiplyScalar(7.8));b.userData.v.y+=1.3;c.userData.grab=null}
+function stickAxes(c){let gp=c.userData.inputSource?.gamepad;if(!gp||!gp.axes||gp.axes.length<2)return [0,0];let a=gp.axes;let x=0,y=0;if(a.length>=4){x=a[a.length-2];y=a[a.length-1]}else{x=a[0];y=a[1]}return [Math.abs(x)<.13?0:x,Math.abs(y)<.13?0:y]}
 let heldDesktop=false;renderer.domElement.addEventListener('pointerdown',()=>{if(renderer.xr.isPresenting)return;if(!heldDesktop){heldDesktop=true;ball.userData.held=true}else{heldDesktop=false;ball.userData.held=false;let d=new THREE.Vector3(0,0,-1).applyQuaternion(camera.quaternion);ball.userData.v.copy(d.multiplyScalar(8));ball.userData.v.y+=1.2;ball=makeBall(new THREE.Vector3(0,1.35,2.8));balls.push(ball)}});
 /* Defensive AI player: tracks the player's court position, stays between player and hoop,
    shuffles laterally, and raises its arms to contest a shot. */
@@ -52,8 +59,24 @@ const shadow=new THREE.Mesh(new THREE.CircleGeometry(.38,24),new THREE.MeshBasic
 defender.position.set(0,0,-5.4);
 const vrButton=VRButton.createButton(renderer);document.body.appendChild(vrButton);
 document.querySelector('#enter').onclick=()=>{document.querySelector('#start').style.display='none';document.querySelector('#status').textContent='Court ready. Use the VR button to enter immersive mode.'};
-function playerPos(){if(renderer.xr.isPresenting){let p=new THREE.Vector3();renderer.xr.getCamera().getWorldPosition(p);return p}else return camera.position.clone()}
+function playerPos(){let p=new THREE.Vector3();renderer.xr.getCamera().getWorldPosition(p);return p}
+function updateLocomotion(dt){
+ if(!renderer.xr.isPresenting)return;
+ // Left thumbstick walks relative to the headset's facing direction.
+ const [lx,ly]=stickAxes(controllers[0]);
+ const [rx,ry]=stickAxes(controllers[1]);
+ let forward=new THREE.Vector3();camera.getWorldDirection(forward);forward.y=0;forward.normalize();
+ let right=new THREE.Vector3().crossVectors(forward,new THREE.Vector3(0,1,0)).normalize();
+ const move=forward.multiplyScalar(-ly).addScaledVector(right,lx);
+ if(move.lengthSq()>1)move.normalize();
+ playerRig.position.addScaledVector(move,3.4*dt);
+ playerRig.position.x=THREE.MathUtils.clamp(playerRig.position.x,-7.2,7.2);
+ playerRig.position.z=THREE.MathUtils.clamp(playerRig.position.z,-14.5,9.0);
+ // Right thumbstick turns the player smoothly.
+ playerRig.rotation.y-=rx*2.1*dt;
+}
 function update(dt){
+ updateLocomotion(dt);
  let pp=playerPos();let toHoop=new THREE.Vector3(0,0,hoopZ).sub(pp);toHoop.y=0;toHoop.normalize();
  // AI positions itself between the hoop and player, with a lateral offset that reacts to ball side.
  let desired=new THREE.Vector3(pp.x*.42,0,pp.z- toHoop.z*1.65);
